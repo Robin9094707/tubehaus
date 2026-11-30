@@ -1,0 +1,18 @@
+name: iOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      google_ios_client_id:
+        description: "Public Google OAuth iOS client ID (defaults to GOOGLE_IOS_CLIENT_ID)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: Robin9094707/tubehaus/.github/workflows/ios.yml@ios-app
+    with:
+      google_ios_client_id: ${{ inputs.google_ios_client_id }}
