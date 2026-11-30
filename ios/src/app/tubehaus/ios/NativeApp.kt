@@ -21,6 +21,7 @@ import app.tubehaus.engine.Page
 import app.tubehaus.engine.Playlist
 import app.tubehaus.engine.Video
 import app.tubehaus.engine.YouTube
+import app.tubehaus.rec.Learn
 import app.tubehaus.ui.*
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
@@ -45,7 +46,9 @@ private data class Card(
     val authorId: String = "", val short: Boolean = false,
 )
 @Serializable
-private data class Cards(val items: List<Card>, val next: String? = null)
+private data class Cards(
+    val items: List<Card>, val next: String? = null, val title: String = "", val subtitle: String = "", val image: String = "",
+)
 @Serializable
 private data class Choice(val id: String, val title: String)
 @Serializable
@@ -59,7 +62,7 @@ private data class NativeState(
     val saved: Boolean, val liked: Boolean, val loading: Boolean, val error: String?, val errorAge: Boolean,
     val description: String, val related: List<Card>, val captions: Boolean, val hasCaptions: Boolean,
     val qualities: List<Int>, val quality: Int, val canPip: Boolean, val music: Boolean,
-    val update: String?, val reminder: String?, val overlay: Boolean,
+    val update: String?, val reminder: String?, val overlay: Boolean, val subscribed: Boolean,
 )
 @Serializable
 private data class Transport(val playing: Boolean, val buffering: Boolean, val position: Long, val duration: Long)
@@ -205,6 +208,7 @@ class NativeApp {
             st.captions != null, !pb.stream?.captions.isNullOrEmpty(), st.heights, st.height, platform.canPip, pb.song != null,
             app.update?.page, app.reminder, app.near.asking != null || app.whatsNew != null || app.chaptersOpen ||
                 app.casting.picking || app.offline.asking != null || pb.soundOpen,
+            c is Screen.Channel && c.id in l.subs,
         )
     }
 
@@ -246,6 +250,14 @@ class NativeApp {
         }
     }
     fun languages(): String = nativeJson.encodeToString(LANGS.map { Choice(it.first, it.second) })
+    fun topics(): String = nativeJson.encodeToString(app.rec.topics.map { Choice(it, tr(it)) })
+    fun chooseTopics(topics: String) {
+        val picked = topics.split(',').filter { it in app.rec.topics }
+        if (picked.isNotEmpty()) {
+            Learn.pickTopics(store, picked)
+            app.rec.clearCache()
+        }
+    }
     fun setLanguage(lang: String) { store.settings.update { it.copy(lang = lang) } }
     fun welcome() { store.settings.update { it.copy(welcomed = true) } }
     fun importFiles() { importFile(app) { imported -> if (imported) welcome() } }
@@ -282,10 +294,27 @@ class NativeApp {
         browseJob = scope.launch {
             try {
                 val skip = excluded.split(',').filter { it.isNotEmpty() }.toSet()
+                var title = ""
+                var subtitle = ""
+                var image = ""
                 val result = when (kind) {
                     "search" -> {
                         val f = YouTube.Filter.entries.firstOrNull { it.name == filter } ?: YouTube.Filter.ALL
                         if (continuation.isEmpty()) YouTube.search(query.trim(), f) else YouTube.searchMore(continuation)
+                    }
+                    "channel" -> if (continuation.isNotEmpty()) YouTube.browseMore(continuation) else {
+                        val tab = YouTube.Tab.entries.firstOrNull { it.name == filter } ?: YouTube.Tab.VIDEOS
+                        val channel = YouTube.channel(query, tab)
+                        title = channel.name
+                        subtitle = channel.subsText
+                        image = channel.avatar
+                        channel.items
+                    }
+                    "playlist" -> if (continuation.isNotEmpty()) YouTube.browseMore(continuation) else {
+                        val list = YouTube.playlist(query)
+                        title = list.title
+                        subtitle = list.author
+                        list.items
                     }
                     "subscriptions" -> {
                         val library = store.lib.value
@@ -310,7 +339,7 @@ class NativeApp {
                 }
                 for (video in cards.filterIsInstance<Video>()) recentVideos[video.id] = video
                 while (recentVideos.size > 600) recentVideos.remove(recentVideos.keys.first())
-                done(nativeJson.encodeToString(Cards(cards.map { it.card() }, result.next)), null)
+                done(nativeJson.encodeToString(Cards(cards.map { it.card() }, result.next, title, subtitle, image)), null)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -370,7 +399,6 @@ class NativeApp {
                         key(s.lang, force, app.current) {
                             when (force) {
                                 "people" -> WhoIsWatching(app, store.people.value)
-                                "topics" -> HomeScreen(app)
                                 "watch" -> WatchScreen(app)
                                 "search" -> SearchScreen(app, (app.current as? Screen.Search)?.query.orEmpty())
                                 "manageList" -> when (val c = app.current) {

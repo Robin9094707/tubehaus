@@ -58,19 +58,12 @@ struct TubeRoot: View {
             }
         }
         .tint(Color.accentColor)
+        .task { await google.restore() }
         .sheet(isPresented: $showingAccount) {
             GoogleAccountView(account: google, german: model.state?.lang == "de")
         }
         .sheet(isPresented: $showingTopics) {
-            NavigationStack {
-                feature("topics")
-                    .navigationTitle(model.text("Home"))
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { closeButton { showingTopics = false } } }
-            }
-            .onChange(of: model.state?.needsTopics) { _, needsTopics in
-                if needsTopics == false { showingTopics = false }
-            }
+            TopicSelection(model: model)
         }
         .sheet(isPresented: $showingPlayerOptions) {
             NavigationStack {
@@ -157,6 +150,8 @@ struct TubeRoot: View {
     @ViewBuilder
     private func page(_ state: TubeState) -> some View {
         switch state.screen {
+        case "home" where state.homeOff || state.kids:
+            BrowsePage(model: model, state: state, mode: "subscriptions", showTopics: {})
         case "home":
             BrowsePage(model: model, state: state, mode: "home", showTopics: { showingTopics = true })
         case "subscriptions":
@@ -176,6 +171,8 @@ struct TubeRoot: View {
                 CardGrid(model: model, cards: state.videos, hideThumbs: state.hideThumbs)
                     .toolbar { if state.screen == "local" || state.screen == "history" { manageListButton } }
             }
+        case "channel", "playlist":
+            CollectionPage(model: model, state: state).id(state.screen + "/" + state.detail)
         case "watch":
             if let video = state.watch {
                 WatchPage(model: model, state: state, video: video, options: { showingPlayerOptions = true })
@@ -199,7 +196,7 @@ struct TubeRoot: View {
         if !state.title.isEmpty { return state.title }
         let key: String
         switch state.screen {
-        case "home": key = "TubeHaus"
+        case "home": key = state.homeOff || state.kids ? "Subscriptions" : "TubeHaus"
         case "subscriptions": key = "Subscriptions"
         case "shorts": key = "Shorts"
         case "library": key = "Library"
@@ -210,6 +207,8 @@ struct TubeRoot: View {
         case "nowPlaying": key = "Now playing"
         case "downloads": key = "Downloads"
         case "history": key = "History"
+        case "channel": key = "Channel"
+        case "playlist": key = "Playlist"
         case "manage": key = "Subscriptions"
         case "stats": key = "Wellbeing"
         default: key = "TubeHaus"
@@ -269,7 +268,11 @@ private struct BrowsePage: View {
     private var matchingPage: Bool { model.browseContext == TubeModel.browseKey(source, search, filter, context) }
     private var search: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var context: String {
-        [state.person, state.lang, state.subsGroup, state.channels.map(\.id).sorted().joined(separator: ",")].joined(separator: "|")
+        [
+            state.person, state.lang,
+            mode == "home" ? String(model.homeRevision) : state.subsGroup,
+            mode == "subscriptions" ? state.channels.map(\.id).sorted().joined(separator: ",") : "",
+        ].joined(separator: "|")
     }
 
     var body: some View {
@@ -416,7 +419,7 @@ struct CardGrid<Header: View, Footer: View>: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            LazyVStack(alignment: .leading, spacing: 16) {
                 header()
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 290, maximum: 480), spacing: 17)], alignment: .leading, spacing: 20) {
                     ForEach(cards, id: \.identity) { card in
@@ -547,7 +550,7 @@ private struct SettingsPage: View {
             }
             Section {
                 Button { model.core.importFiles() } label: { Label(model.text("Import"), systemImage: "square.and.arrow.down") }
-                Button { model.go("settingsPage", "server") } label: { Label("TubeHaus Server", systemImage: "server.rack") }
+                Button { model.go("settingsPage", "data") } label: { Label("TubeHaus Server", systemImage: "server.rack") }
                 Button { model.go("settingsPage", "player") } label: { Label(model.text("More settings"), systemImage: "slider.horizontal.3") }
                 Button { model.core.showUpdateNotes() } label: { Label(model.text("What's new"), systemImage: "sparkles") }
             }
@@ -556,5 +559,145 @@ private struct SettingsPage: View {
 
     private func toggle(_ title: String, key: String, value: Bool) -> some View {
         Toggle(model.text(title), isOn: Binding(get: { value }, set: { model.core.changeFlag(key: key, value: $0) }))
+    }
+}
+
+@MainActor
+private struct TopicSelection: View {
+    let model: TubeModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected = Set<String>()
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section(model.text("What do you like to watch?")) {
+                    ForEach(model.topics) { topic in
+                        Button {
+                            if selected.contains(topic.id) { selected.remove(topic.id) } else { selected.insert(topic.id) }
+                        } label: {
+                            HStack {
+                                Text(topic.title).foregroundStyle(.primary)
+                                Spacer()
+                                if selected.contains(topic.id) { Image(systemName: "checkmark").accessibilityHidden(true) }
+                            }
+                        }
+                        .accessibilityAddTraits(selected.contains(topic.id) ? [.isSelected] : [])
+                    }
+                }
+            }
+            .navigationTitle(model.text("Home"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel(model.text("Close"))
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(model.text("Continue")) {
+                        model.chooseTopics(selected)
+                        dismiss()
+                    }.disabled(selected.isEmpty)
+                }
+            }
+        }
+    }
+}
+
+@MainActor
+private struct CollectionPage: View {
+    @ObservedObject var model: TubeModel
+    let state: TubeState
+    @State private var tab = "VIDEOS"
+    @State private var showingDetails = false
+
+    private var isChannel: Bool { state.screen == "channel" }
+    private var filter: String { isChannel ? tab : "" }
+    private var identifier: String { TubeModel.browseKey(state.screen, state.detail, filter, state.person) }
+    private var current: Bool { model.browseContext == identifier }
+    private var name: String { current && !model.collectionTitle.isEmpty ? model.collectionTitle : state.title }
+
+    var body: some View {
+        Group {
+            if !current || (model.loading && model.items.isEmpty) {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let error = model.browseError, model.items.isEmpty {
+                ContentUnavailableView {
+                    Label(model.text("Something went wrong"), systemImage: "wifi.exclamationmark")
+                } description: {
+                    Text(error)
+                } actions: {
+                    Button(model.text("Retry")) { Task { await load(force: true) } }.buttonStyle(.glass)
+                }
+            } else {
+                CardGrid(model: model, cards: model.items, hideThumbs: state.hideThumbs) {
+                    if isChannel {
+                        HStack(spacing: 12) {
+                            let channel = TubeCard(id: state.detail, title: name, kind: "channel", subtitle: "",
+                                                   image: model.collectionImage, authorId: "", short: false)
+                            if !state.hideThumbs {
+                                TubeArtwork(card: channel).frame(width: 60, height: 60).clipShape(Circle())
+                            }
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(name).font(.headline)
+                                if !model.collectionSubtitle.isEmpty {
+                                    Text(model.collectionSubtitle).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            Button {
+                                model.core.subscription(id: state.detail, title: name, image: model.collectionImage)
+                            } label: {
+                                Text(model.text(state.subscribed ? "Subscribed" : "Subscribe"))
+                            }
+                            .buttonStyle(.glass)
+                        }
+                        Picker(model.text("Channel"), selection: $tab) {
+                            Text(model.text("Videos")).tag("VIDEOS")
+                            if state.showShorts { Text("Shorts").tag("SHORTS") }
+                            Text(model.text("Live")).tag("LIVE")
+                            Text(model.text("Playlists")).tag("PLAYLISTS")
+                        }.pickerStyle(.segmented)
+                    }
+                    if model.items.isEmpty {
+                        Text(model.text("Nothing to show yet")).foregroundStyle(.secondary).padding(.vertical, 24)
+                    }
+                } footer: {
+                    Rectangle().fill(.clear).frame(height: 14)
+                        .task(id: model.items.last?.identity) {
+                            guard !model.items.isEmpty else { return }
+                            await load(more: true)
+                        }
+                }
+                .refreshable { await load(force: true) }
+            }
+        }
+        .task(id: identifier) { await load() }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { showingDetails = true } label: { Image(systemName: "ellipsis") }
+                    .accessibilityLabel(model.text("Details"))
+            }
+        }
+        .sheet(isPresented: $showingDetails) {
+            NavigationStack {
+                KotlinView { model.core.featureView(force: "") }
+                    .navigationTitle(name)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button { showingDetails = false } label: { Image(systemName: "xmark") }
+                                .accessibilityLabel(model.text("Close"))
+                        }
+                    }
+            }
+            .onChange(of: model.state?.screen) { _, screen in
+                if screen != state.screen { showingDetails = false }
+            }
+        }
+    }
+
+    private func load(more: Bool = false, force: Bool = false) async {
+        await model.load(state.screen, query: state.detail, filter: filter, context: state.person, more: more, force: force)
     }
 }

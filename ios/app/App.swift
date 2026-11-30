@@ -2,6 +2,7 @@ import SwiftUI
 import TubeHausKit
 
 @main
+@MainActor
 struct TubeHausApp: App {
     init() { setUpCommentTranslation() }
 
@@ -60,6 +61,9 @@ struct TubeChoice: Decodable, Identifiable {
 private struct TubePage: Decodable {
     let items: [TubeCard]
     let next: String?
+    let title: String
+    let subtitle: String
+    let image: String
 }
 
 struct TubeState: Decodable {
@@ -107,6 +111,7 @@ struct TubeState: Decodable {
     let update: String?
     let reminder: String?
     let overlay: Bool
+    let subscribed: Bool
 
     var darkScheme: ColorScheme? {
         switch dark {
@@ -118,8 +123,8 @@ struct TubeState: Decodable {
 }
 
 struct TubeTransport: Decodable {
-    var playing = false
-    var buffering = false
+    var playing: Bool = false
+    var buffering: Bool = false
     var position: Int64 = 0
     var duration: Int64 = 0
 }
@@ -137,6 +142,10 @@ final class TubeModel: ObservableObject {
     @Published private(set) var loading = false
     @Published private(set) var browseContext = ""
     @Published private(set) var browseError: String?
+    @Published private(set) var collectionTitle = ""
+    @Published private(set) var collectionSubtitle = ""
+    @Published private(set) var collectionImage = ""
+    @Published private(set) var homeRevision = 0
     private var next: String?
     private var request = UUID()
     private var context = ""
@@ -152,6 +161,12 @@ final class TubeModel: ObservableObject {
     }
 
     var languages: [TubeChoice] { Self.decode([TubeChoice].self, core.languages()) ?? [] }
+    var topics: [TubeChoice] { Self.decode([TubeChoice].self, core.topics()) ?? [] }
+
+    func chooseTopics(_ ids: Set<String>) {
+        core.chooseTopics(topics: ids.sorted().joined(separator: ","))
+        homeRevision += 1
+    }
 
     func text(_ key: String) -> String { core.text(key: key) }
     func go(_ screen: String, _ value: String = "") { core.go(screen: screen, value: value) }
@@ -170,7 +185,12 @@ final class TubeModel: ObservableObject {
         request = UUID()
         let id = request
         if !samePage || !more {
-            if !samePage { items = [] }
+            if !samePage {
+                items = []
+                collectionTitle = ""
+                collectionSubtitle = ""
+                collectionImage = ""
+            }
             context = identifier
             browseContext = identifier
             next = nil
@@ -193,6 +213,11 @@ final class TubeModel: ObservableObject {
             guard let data, let page = Self.decode(TubePage.self, data) else { return }
             var known = Set(more ? self.items.map(\.identity) : [])
             let added = page.items.filter { known.insert($0.identity).inserted }
+            if !more {
+                self.collectionTitle = page.title
+                self.collectionSubtitle = page.subtitle
+                self.collectionImage = page.image
+            }
             self.items = (more ? self.items : []) + added
             self.next = more && added.isEmpty ? nil : page.next
         }

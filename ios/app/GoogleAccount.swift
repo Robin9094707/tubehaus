@@ -115,9 +115,7 @@ final class GoogleAccount: ObservableObject {
     }
 
     private func record(_ failure: Error) {
-        let nsError = failure as NSError
-        // Google Sign-In's documented user-cancelled code.
-        if nsError.domain == kGIDSignInErrorDomain && nsError.code == -5 { return }
+        if let signInError = failure as? GIDSignInError, signInError.code == .canceled { return }
         error = failure.localizedDescription
     }
 
