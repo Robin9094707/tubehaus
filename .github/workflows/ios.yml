@@ -3,11 +3,17 @@ name: iOS
 on:
   push:
     branches: [ios-app]
-    paths: ["ios/**", ".github/workflows/ios.yml"]
+    paths: ["ios/**", ".github/workflows/**"]
   workflow_dispatch:
     inputs:
       google_ios_client_id:
         description: "Public Google OAuth iOS client ID (defaults to GOOGLE_IOS_CLIENT_ID)"
+        required: false
+        type: string
+
+  workflow_call:
+    inputs:
+      google_ios_client_id:
         required: false
         type: string
 
@@ -28,6 +34,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name == 'main' && 'ios-app' || github.sha }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -73,6 +81,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name == 'main' && 'ios-app' || github.sha }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
