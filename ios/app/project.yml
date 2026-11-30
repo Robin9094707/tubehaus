@@ -4,9 +4,14 @@
 name: TubeHaus
 options:
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "26.0"
+packages:
+  GoogleSignIn:
+    url: https://github.com/google/GoogleSignIn-iOS
+    exactVersion: 9.2.0
 settings:
   base:
+    # The App Store identifier is also the Google OAuth client’s iOS bundle ID.
     # the app's bundle id; the share extension's is this + ".share"
     APP_BUNDLE_ID: io.github.biolend83.tubehaus
 targets:
@@ -15,6 +20,9 @@ targets:
     platform: iOS
     sources:
       - App.swift
+      - NativeViews.swift
+      - NativePlayer.swift
+      - GoogleAccount.swift
       - Translator.swift
       - Assets.xcassets
       # the YouTube engine, built in (a newer one may sit in Files → On My iPad → TubeHaus)
@@ -36,13 +44,14 @@ targets:
       - path: ../../common/fonts/Pretendard-OFL.txt
         buildPhase: resources
     dependencies:
+      - package: GoogleSignIn
+        product: GoogleSignIn
+      - package: GoogleSignIn
+        product: GoogleSignInSwift
       - target: TubeHausShare
       - framework: ../build/kit/TubeHausKit.framework
         embed: false
-      # comment translation (iOS 18+): linked weakly so the app still opens on iOS 16 and 17,
-      # where this framework is missing or has no TranslationSession
       - sdk: Translation.framework
-        weak: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID)

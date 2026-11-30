@@ -1,15 +1,9 @@
 package app.tubehaus.ios
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,7 +12,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -36,7 +29,6 @@ import app.tubehaus.engine.Video
 import app.tubehaus.engine.YouTube
 import app.tubehaus.ui.Screen
 import kotlinx.coroutines.launch
-import app.tubehaus.ui.App
 import app.tubehaus.ui.AppState
 import app.tubehaus.ui.playerKey
 import platform.Foundation.NSNotificationCenter
@@ -46,13 +38,8 @@ import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIViewController
 
-/**
- * The app, for the Swift side (ios/app/App.swift): one Compose screen in a view controller.
- * [hideBars] is called with true in full screen, when the status bar and the home indicator should go.
- */
-fun MainViewController(hideBars: (Boolean) -> Unit): UIViewController {
+internal fun startIosApp(): AppState {
     val platform = IosPlatform()
-    platform.hideBars = hideBars
     val state = AppState(platform, Store(platform.dataDir))
     app = state
     shared?.let { shared = null; openShared(it) }
@@ -83,24 +70,19 @@ fun MainViewController(hideBars: (Boolean) -> Unit): UIViewController {
             }
         }
     }
+    return state
+}
+
+internal fun iosContentController(state: AppState, content: @androidx.compose.runtime.Composable () -> Unit): UIViewController {
     return ComposeUIViewController {
-        val settings by state.store.settings.state.collectAsState()
-        // outside full screen the app stays clear of the status bar and the home indicator;
-        // the strip behind them takes the theme's background
-        val dark = when (settings.dark) { 1 -> false; 2, 3 -> true; else -> isSystemInDarkTheme() }
-        val edge = when { settings.dark == 3 -> Color.Black; dark -> Color(0xFF0F0F0F); else -> Color.White }
-        // an iPad's keyboard reaches Compose only through what has the focus, and a touch focuses nothing:
-        // the app holds the focus itself whenever nothing else (a search field) does
         val keys = remember { FocusRequester() }
         var focused by remember { mutableStateOf(false) }
         LaunchedEffect(focused) { if (!focused) runCatching { keys.requestFocus() } }
         Box(
-            Modifier.fillMaxSize().background(edge).let { if (state.fullscreen) it else it.windowInsetsPadding(WindowInsets.safeDrawing) }
+            Modifier.fillMaxSize()
                 .focusRequester(keys).onFocusChanged { focused = it.hasFocus }.focusable().onKeyEvent { keyboard(state, it) }
-        ) {
-            App(state)
-        }
-    }.also { platform.root = it }
+        ) { content() }
+    }.also { (state.platform as IosPlatform).root = it }
 }
 
 /**

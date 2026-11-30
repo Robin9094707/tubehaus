@@ -1,19 +1,23 @@
-name: iPad
+name: iOS
 
-# The iPad app for personal use: an unsigned .ipa as a build artifact (not a release). SideStore
-# signs it with your own Apple ID when you install it. A second job runs the app in an iPad
-# simulator and keeps screenshots and the log, as a check that it starts and draws.
 on:
   push:
     branches: [ios-app]
-    # the Apple TV app (tvos/) has its own workflow
-    paths-ignore: ["tvos/**", ".github/workflows/tvos.yml"]
+    paths: ["ios/**", ".github/workflows/ios.yml"]
   workflow_dispatch:
+    inputs:
+      google_ios_client_id:
+        description: "Public Google OAuth iOS client ID (defaults to GOOGLE_IOS_CLIENT_ID)"
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 env:
+  GOOGLE_IOS_CLIENT_ID: ${{ inputs.google_ios_client_id || vars.GOOGLE_IOS_CLIENT_ID }}
+  KOTLIN_XCODE: /Applications/Xcode_16.4.app/Contents/Developer
+  SWIFT_XCODE: /Applications/Xcode_26.3.app/Contents/Developer
   # Apple Silicon runners (M1, 7 GB): Gradle and the Kotlin compiler share it
   GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx5g -Dkotlin.daemon.jvm.options=-Xmx2g
 
@@ -30,14 +34,19 @@ jobs:
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
       - name: Kotlin → TubeHausKit.framework
+        env:
+          DEVELOPER_DIR: ${{ env.KOTLIN_XCODE }}
         run: |
           ./gradlew :ios:linkReleaseFrameworkIosArm64 --no-configuration-cache --stacktrace
           mkdir -p ios/build/kit && cp -R ios/build/bin/iosArm64/releaseFramework/TubeHausKit.framework ios/build/kit/
       - name: Xcode project
         run: |
           brew install xcodegen
+          python3 ios/app/configure_google.py
           cd ios/app && xcodegen generate
       - name: Build the app (unsigned)
+        env:
+          DEVELOPER_DIR: ${{ env.SWIFT_XCODE }}
         run: >-
           xcodebuild -project ios/app/TubeHaus.xcodeproj -scheme TubeHaus -sdk iphoneos -configuration Release
           -derivedDataPath build/xcode CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
@@ -46,12 +55,16 @@ jobs:
           set -e
           app=build/xcode/Build/Products/Release-iphoneos/TubeHaus.app
           test -x "$app/TubeHaus"
+          test -d "$app/PlugIns/TubeHausShare.appex"
+          if [[ -n "$GOOGLE_IOS_CLIENT_ID" ]]; then
+            /usr/libexec/PlistBuddy -c "Print :GIDClientID" "$app/Info.plist" >/dev/null
+          fi
           mkdir -p out/Payload && cp -R "$app" out/Payload/
           cd out && zip -qr TubeHaus.ipa Payload && unzip -l TubeHaus.ipa | tail -3
           du -h TubeHaus.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: TubeHaus-iPad
+          name: TubeHaus-iOS
           path: out/TubeHaus.ipa
           if-no-files-found: error
 
@@ -66,61 +79,62 @@ jobs:
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
       - name: Kotlin → TubeHausKit.framework (simulator)
+        env:
+          DEVELOPER_DIR: ${{ env.KOTLIN_XCODE }}
         run: |
           ./gradlew :ios:linkDebugFrameworkIosSimulatorArm64 --no-configuration-cache --stacktrace
           mkdir -p ios/build/kit && cp -R ios/build/bin/iosSimulatorArm64/debugFramework/TubeHausKit.framework ios/build/kit/
       - name: Build for the simulator
+        env:
+          DEVELOPER_DIR: ${{ env.SWIFT_XCODE }}
         run: |
           brew install xcodegen
+          python3 ios/app/configure_google.py
           (cd ios/app && xcodegen generate)
           xcodebuild -project ios/app/TubeHaus.xcodeproj -scheme TubeHaus -sdk iphonesimulator -configuration Debug \
             -derivedDataPath build/xcode ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build
-      - name: Run it on an iPad
-        # stopped here if it hangs, so the screenshots taken so far still get uploaded
-        timeout-minutes: 25
+      - name: Launch on iPhone and iPad
+        env:
+          DEVELOPER_DIR: ${{ env.SWIFT_XCODE }}
+        timeout-minutes: 18
         run: |
-          set -x
+          set -euo pipefail
           app=build/xcode/Build/Products/Debug-iphonesimulator/TubeHaus.app
-          udid=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in sorted(d.items(), reverse=True) if 'iOS' in k for x in v if 'iPad' in x['name']))")
-          xcrun simctl boot "$udid"; xcrun simctl bootstatus "$udid" -b
-          xcrun simctl install "$udid" "$app"
+          bundle=io.github.biolend83.tubehaus
           mkdir -p shots
-          # how busy the Mac is, every 20 s (a hang that starved the runner left no log at all)
-          (while true; do date >> shots/top.txt; top -l 1 -o cpu -n 6 -stats pid,command,cpu,mem | tail -8 >> shots/top.txt; sleep 20; done) &
-          # first start: the language question
-          xcrun simctl launch "$udid" io.github.biolend83.tubehaus; sleep 25
-          xcrun simctl io "$udid" screenshot shots/1-first-start.png
-          xcrun simctl terminate "$udid" io.github.biolend83.tubehaus || true
-          # past the first questions, in English
-          data=$(xcrun simctl get_app_container "$udid" io.github.biolend83.tubehaus data)
-          mkdir -p "$data/Library/Application Support/tubehaus"
-          echo '{"lang":"en","welcomed":true}' > "$data/Library/Application Support/tubehaus/settings.json"
-          xcrun simctl launch "$udid" io.github.biolend83.tubehaus; sleep 40
-          xcrun simctl io "$udid" screenshot shots/2-home.png
-          xcrun simctl terminate "$udid" io.github.biolend83.tubehaus || true
-          # straight to a video (its related list comes from engine.js)
-          xcrun simctl launch "$udid" io.github.biolend83.tubehaus -open jNQXAC9IVRw; sleep 45
-          xcrun simctl io "$udid" screenshot shots/3-video.png
-          xcrun simctl terminate "$udid" io.github.biolend83.tubehaus || true
-          # TubePatch: a patch.js in the app's folder replaces the Kotlin duration() → "PATCHED <sec>" on the thumbnails
-          mkdir -p "$data/Documents"
-          echo 'var PATCH_VERSION = 99; var PATCHES = { "app.tubehaus.ui.duration": function (sec) { return "PATCHED " + sec; }, "app.tubehaus.ui.textOverride": function (key, lang) { return key === "Watch later" ? "LATER (patched)" : ""; } };' > "$data/Documents/patch.js"
-          xcrun simctl launch "$udid" io.github.biolend83.tubehaus -open jNQXAC9IVRw; sleep 45
-          xcrun simctl io "$udid" screenshot shots/4-patched.png
-          ls "$data/Documents"
-          # over and over: three videos, full screen on and off, twice (the app does it by itself with -stress)
-          xcrun simctl terminate "$udid" io.github.biolend83.tubehaus || true; sleep 2
-          rm -f "$data/Documents/patch.js"
-          # 360p: this checks the picture moving between places, not how fast the simulator decodes
-          echo '{"lang":"en","welcomed":true,"maxHeight":360}' > "$data/Library/Application Support/tubehaus/settings.json"
-          xcrun simctl launch --terminate-running-process "$udid" io.github.biolend83.tubehaus -stress
-          for i in $(seq -w 1 16); do sleep 8; xcrun simctl io "$udid" screenshot shots/5-stress-$i.png || echo "screenshot $i failed"; done
-          xcrun simctl terminate "$udid" io.github.biolend83.tubehaus || true
-          xcrun simctl spawn "$udid" log show --last 8m --style compact --predicate 'process == "TubeHaus"' > shots/app.log 2>&1 || true
-          tail -60 shots/app.log
-          ls ~/Library/Logs/DiagnosticReports/ | grep -i tubehaus && cp ~/Library/Logs/DiagnosticReports/*TubeHaus* shots/ || echo "no crash report"
+
+          for device in iPhone iPad; do
+            udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          runtimes = sorted((key for key in devices if ".iOS-26-" in key), reverse=True)
+          print(next(d["udid"] for runtime in runtimes for d in devices[runtime] if sys.argv[1] in d["name"]))
+          ' "$device")
+            xcrun simctl boot "$udid"
+            xcrun simctl bootstatus "$udid" -b
+            xcrun simctl install "$udid" "$app"
+            xcrun simctl launch "$udid" "$bundle"
+            sleep 10
+            xcrun simctl io "$udid" screenshot "shots/$device-onboarding.png"
+            xcrun simctl terminate "$udid" "$bundle"
+
+            data=$(xcrun simctl get_app_container "$udid" "$bundle" data)
+            mkdir -p "$data/Library/Application Support/tubehaus"
+            printf '%s\n' '{"lang":"en","welcomed":true,"homeOff":true,"maxHeight":360}' > "$data/Library/Application Support/tubehaus/settings.json"
+            xcrun simctl launch "$udid" "$bundle"
+            sleep 12
+            xcrun simctl io "$udid" screenshot "shots/$device-tabs.png"
+            xcrun simctl terminate "$udid" "$bundle"
+
+            xcrun simctl launch "$udid" "$bundle" -open jNQXAC9IVRw
+            sleep 22
+            xcrun simctl io "$udid" screenshot "shots/$device-player.png"
+            xcrun simctl terminate "$udid" "$bundle"
+            xcrun simctl spawn "$udid" log show --last 3m --style compact --predicate 'process == "TubeHaus"' > "shots/$device.log"
+            xcrun simctl shutdown "$udid"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: iPad-simulator-check
+          name: iOS-simulator-check
           path: shots/

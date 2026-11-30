@@ -79,7 +79,8 @@ class IosPlatform : Platform {
 
     /** the controller on top (a sheet may already be showing) */
     private fun top(): UIViewController? {
-        var vc = root ?: UIApplication.sharedApplication.keyWindow?.rootViewController ?: return null
+        var vc = root?.viewIfLoaded?.window?.rootViewController
+            ?: UIApplication.sharedApplication.keyWindow?.rootViewController ?: return null
         while (vc.presentedViewController != null) vc = vc.presentedViewController!!
         return vc
     }
@@ -142,12 +143,6 @@ class IosPlatform : Platform {
         vc.delegate = pickerMany
         present(vc)
     }
-
-    /** set by the Swift side (ios/app/App.swift): hides the status bar (clock, Wi-Fi, battery) and the home indicator */
-    var hideBars: (Boolean) -> Unit = {}
-
-    // the app draws full screen itself; iOS keeps the clock and battery over the video unless told
-    override fun setFullscreen(on: Boolean) = hideBars(on)
 
     override fun engineVersion(): Int = app.tubehaus.engine.Engine.inUse()
     override suspend fun updateEngine(): Int {
