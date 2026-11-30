@@ -41,12 +41,25 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
+      - name: Restore the Kotlin framework
+        id: kotlin-framework
+        uses: actions/cache/restore@v4
+        with:
+          path: ios/build/kit
+          key: tubehaus-ios-xcode16.4-framework-device-v1-${{ hashFiles('common/**', 'ios/src/**', 'ios/patch/**', 'ios/build.gradle.kts', 'build.gradle.kts', 'settings.gradle.kts', 'gradle.properties', 'gradle/**') }}
       - name: Kotlin → TubeHausKit.framework
+        if: steps.kotlin-framework.outputs.cache-hit != 'true'
         env:
           DEVELOPER_DIR: ${{ env.KOTLIN_XCODE }}
         run: |
           ./gradlew :ios:linkReleaseFrameworkIosArm64 --no-configuration-cache --stacktrace
           mkdir -p ios/build/kit && cp -R ios/build/bin/iosArm64/releaseFramework/TubeHausKit.framework ios/build/kit/
+      - name: Cache the linked Kotlin framework
+        if: steps.kotlin-framework.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ios/build/kit
+          key: ${{ steps.kotlin-framework.outputs.cache-primary-key }}
       - name: Xcode project
         run: |
           brew install xcodegen
@@ -88,12 +101,25 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
+      - name: Restore the Kotlin framework
+        id: kotlin-framework
+        uses: actions/cache/restore@v4
+        with:
+          path: ios/build/kit
+          key: tubehaus-ios-xcode16.4-framework-simulator-v1-${{ hashFiles('common/**', 'ios/src/**', 'ios/patch/**', 'ios/build.gradle.kts', 'build.gradle.kts', 'settings.gradle.kts', 'gradle.properties', 'gradle/**') }}
       - name: Kotlin → TubeHausKit.framework (simulator)
+        if: steps.kotlin-framework.outputs.cache-hit != 'true'
         env:
           DEVELOPER_DIR: ${{ env.KOTLIN_XCODE }}
         run: |
           ./gradlew :ios:linkDebugFrameworkIosSimulatorArm64 --no-configuration-cache --stacktrace
           mkdir -p ios/build/kit && cp -R ios/build/bin/iosSimulatorArm64/debugFramework/TubeHausKit.framework ios/build/kit/
+      - name: Cache the linked Kotlin framework
+        if: steps.kotlin-framework.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ios/build/kit
+          key: ${{ steps.kotlin-framework.outputs.cache-primary-key }}
       - name: Build for the simulator
         env:
           DEVELOPER_DIR: ${{ env.SWIFT_XCODE }}

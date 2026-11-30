@@ -376,7 +376,7 @@ class NativeApp {
     }
 
     fun cancelBrowse() { browseJob?.cancel() }
-    fun newPlaylist(title: String) { title.trim().takeIf { it.isNotEmpty() }?.let { app.go(Screen.Local(store.newPlaylist(it, null))) } }
+    fun createPlaylist(title: String) { title.trim().takeIf { it.isNotEmpty() }?.let { app.go(Screen.Local(store.newPlaylist(it, null))) } }
     fun subscription(id: String, title: String, image: String) { store.subscribe(id, title, image, !store.isSubbed(id)) }
 
     fun playerView(): UIViewController = androidx.compose.ui.window.ComposeUIViewController {

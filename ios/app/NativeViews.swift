@@ -511,7 +511,7 @@ private struct LibraryPage: View {
         }
         .alert(model.text("New playlist"), isPresented: $newList) {
             TextField(model.text("Name"), text: $name)
-            Button(model.text("Create")) { model.core.newPlaylist(title: name) }
+            Button(model.text("Create")) { model.core.createPlaylist(title: name) }
             Button(model.text("Cancel"), role: .cancel) {}
         }
     }
@@ -534,7 +534,7 @@ private struct SettingsPage: View {
                 Picker(model.text("Language"), selection: Binding(get: { state.lang }, set: { model.core.setLanguage(lang: $0) })) {
                     ForEach(model.languages) { Text($0.title).tag($0.id) }
                 }
-                Picker(model.text("Appearance"), selection: Binding(get: { state.dark }, set: { model.core.changeAppearance(mode: $0) })) {
+                Picker(model.text("Appearance"), selection: Binding(get: { state.dark }, set: { model.core.changeAppearance(mode: Int32($0)) })) {
                     Text(model.text("System")).tag(0)
                     Text(model.text("Light")).tag(1)
                     Text(model.text("Dark")).tag(2)
