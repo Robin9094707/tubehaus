@@ -432,6 +432,7 @@ class NativeApp {
         }
     }
 
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     fun overlays(): UIViewController = androidx.compose.ui.window.ComposeUIViewController(configure = { opaque = false }) {
         val s by store.settings.state.collectAsState()
         TubeTheme(s.dark, look = 0, night = s.nightTheme) {

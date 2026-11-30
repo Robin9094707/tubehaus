@@ -144,6 +144,9 @@ class IosPlatform : Platform {
         present(vc)
     }
 
+    // SwiftUI observes AppState.fullscreen and updates the status bar and orientation.
+    override fun setFullscreen(on: Boolean) = Unit
+
     override fun engineVersion(): Int = app.tubehaus.engine.Engine.inUse()
     override suspend fun updateEngine(): Int {
         val r = app.tubehaus.engine.Engine.update(force = true)
